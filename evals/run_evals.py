@@ -238,7 +238,12 @@ def _print_summary(report: dict) -> None:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ablate", action="store_true", help="Run baseline BM25-only vs Hybrid RRF ablation study.")
+    parser.add_argument("--live-llm", action="store_true", help="Use live OpenRouter API during evals (slower, subject to free-tier rate limits).")
     args = parser.parse_args()
+
+    if not args.live_llm:
+        import os
+        os.environ["OPENROUTER_API_KEY"] = ""
 
     primary = run_suite(
         "Setup B — Full OpsLedger (Hybrid RRF + Addendum Boost + Grounding)",

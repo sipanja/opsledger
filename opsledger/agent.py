@@ -15,6 +15,7 @@ from opsledger.config import (
 )
 from opsledger.db import create_escalation, get_conn, log_audit
 from opsledger.grounding import verify_grounding
+from opsledger.llm import is_openrouter_configured, synthesize_with_openrouter
 from opsledger.models import (
     ApprovalProposal,
     ChatResponse,
@@ -506,15 +507,60 @@ def handle_chat(
     else:
         reply, citations = _build_policy_answer(message, chunks)
 
-    # Step N: Grounding check (blocks/flags invalid citations or ungrounded numbers)
+    # Optional OpenRouter LLM synthesis (strictly bounded by loop cap & grounding verifier)
+    llm_provider = "deterministic"
+    llm_model = "local-deterministic"
+    real_tokens_in: Optional[int] = None
+    real_tokens_out: Optional[int] = None
+    real_cost_usd: Optional[float] = None
+    deterministic_draft = reply
+
+    if not abstained and is_openrouter_configured() and loop_count < MAX_AGENT_STEPS:
+        llm_res = synthesize_with_openrouter(
+            user_message=message,
+            history=messages,
+            chunks=chunks,
+            eligibility=eligibility_res,
+            deterministic_draft=deterministic_draft,
+            injection_detected=injection_detected,
+        )
+        llm_provider = llm_res.provider
+        llm_model = llm_res.model
+        if llm_res.used_llm:
+            reply = llm_res.text
+            real_tokens_in = llm_res.tokens_in
+            real_tokens_out = llm_res.tokens_out
+            real_cost_usd = llm_res.cost_usd
+        add_step(
+            "llm.openrouter_synthesize",
+            "llm",
+            {"model": llm_res.model, "chunks": len(chunks), "has_eligibility": eligibility_res is not None},
+            {
+                "used_llm": llm_res.used_llm,
+                "provider": llm_res.provider,
+                "tokens_in": llm_res.tokens_in,
+                "tokens_out": llm_res.tokens_out,
+                "cost_usd": llm_res.cost_usd,
+                "error": llm_res.error,
+            },
+            llm_res.latency_ms,
+            status="OK" if llm_res.used_llm else "FALLBACK",
+        )
+
+    # Step N: Grounding check (blocks ungrounded LLM claims by failing closed to verified draft)
     t0 = time.perf_counter()
     if enable_grounding and not abstained:
         grounding = verify_grounding(reply, chunks, kb.valid_citations, eligibility=eligibility_res)
         if not grounding.passed:
-            reply += (
-                f"\n\n> **Grounding check notice:** Flagged unverified reference(s): "
-                f"citations={grounding.invalid_citations}, numbers={grounding.ungrounded_numbers}."
-            )
+            if llm_provider == "openrouter":
+                # Fail closed: never return ungrounded LLM claims/numbers
+                reply = deterministic_draft
+                grounding.action_taken = "BLOCKED_LLM_REVERTED_TO_VERIFIED"
+            else:
+                reply += (
+                    f"\n\n> **Grounding check notice:** Flagged unverified reference(s): "
+                    f"citations={grounding.invalid_citations}, numbers={grounding.ungrounded_numbers}."
+                )
     else:
         grounding = GroundingCheckResult(passed=True, action_taken="SKIPPED_ABSTAIN" if abstained else "DISABLED")
     add_step(
@@ -523,13 +569,13 @@ def handle_chat(
         {"enabled": enable_grounding, "citations_count": len(citations)},
         grounding.model_dump(),
         (time.perf_counter() - t0) * 1000,
-        status="OK" if grounding.passed else "WARNING",
+        status="OK" if grounding.passed else "BLOCKED",
     )
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 2)
-    t_in = _estimate_tokens(message + " ".join(c.text[:200] for c in chunks[:3]))
-    t_out = _estimate_tokens(reply)
-    cost_usd = round((t_in / 1e6) * REF_INPUT_COST_PER_1M + (t_out / 1e6) * REF_OUTPUT_COST_PER_1M, 6)
+    t_in = real_tokens_in if real_tokens_in is not None else _estimate_tokens(message + " ".join(c.text[:200] for c in chunks[:3]))
+    t_out = real_tokens_out if real_tokens_out is not None else _estimate_tokens(reply)
+    cost_usd = real_cost_usd if real_cost_usd is not None else round((t_in / 1e6) * REF_INPUT_COST_PER_1M + (t_out / 1e6) * REF_OUTPUT_COST_PER_1M, 6)
 
     messages.append({"role": "user", "content": message})
     messages.append({"role": "assistant", "content": reply})
@@ -554,5 +600,7 @@ def handle_chat(
         tokens_in=t_in,
         tokens_out=t_out,
         estimated_cost_usd=cost_usd,
+        llm_provider=llm_provider,
+        llm_model=llm_model,
         session_state=state,
     )

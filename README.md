@@ -46,10 +46,15 @@ flowchart LR
 
 ```bash
 pip install -r requirements.txt
+# Optional: enable OpenRouter LLM synthesis (defaults to openai/gpt-4o-mini)
+# If omitted, OpsLedger automatically falls back to zero-key deterministic mode.
+export OPENROUTER_API_KEY="sk-or-v1-..."
+export OPENROUTER_MODEL="openai/gpt-4o-mini"
+
 uvicorn opsledger.app:app --reload --port 8000
 ```
 
-Open `http://localhost:8000` in your browser. No API key needed.
+Open `http://localhost:8000` in your browser. Policy math, fraud holds, approval gates, and grounding verification always execute deterministically in Python outside OpenRouter; if the LLM ever emits an ungrounded number or invalid citation, the grounding verifier fails closed and reverts to the verified draft.
 
 ## Run Automated Evals & Ablation (One Command)
 

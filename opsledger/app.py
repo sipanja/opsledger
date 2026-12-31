@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from opsledger.agent import handle_chat
 from opsledger.config import EVAL_RESULTS_PATH, STATIC_DIR
 from opsledger.db import get_conn, init_db
+from opsledger.llm import get_openrouter_model, is_openrouter_configured
 from opsledger.models import ApproveRefundRequest, ChatRequest
 from opsledger.retrieval import get_kb
 from opsledger.security import scan_all_untrusted
@@ -55,6 +56,8 @@ def health() -> dict[str, Any]:
     kb = get_kb()
     return {
         "status": "ok",
+        "llm_provider": "openrouter" if is_openrouter_configured() else "deterministic",
+        "llm_model": get_openrouter_model() if is_openrouter_configured() else "local-deterministic",
         "policy_chunks": len(kb.chunks),
         "policy_docs": len({c["doc_id"] for c in kb.chunks}),
         "orders": orders,

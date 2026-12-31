@@ -189,7 +189,7 @@ class GroundingCheckResult(BaseModel):
 class TraceStep(BaseModel):
     step_num: int
     name: str
-    kind: Literal["security", "retrieval", "tool", "grounding", "gate", "error", "retry"]
+    kind: Literal["security", "retrieval", "tool", "llm", "grounding", "gate", "error", "retry"]
     input_json: dict[str, Any] = Field(default_factory=dict)
     output_json: dict[str, Any] = Field(default_factory=dict)
     latency_ms: float = 0.0
@@ -243,6 +243,8 @@ class ChatResponse(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     estimated_cost_usd: float = 0.0
+    llm_provider: str = "deterministic"
+    llm_model: str = "local-deterministic"
     session_state: dict[str, Any] = Field(default_factory=dict)
 
 

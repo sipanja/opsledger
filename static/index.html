@@ -371,6 +371,7 @@
     </div>
 
     <div class="topbar-controls">
+      <div class="metric-chip" id="metric-llm">LLM: <strong>checking...</strong></div>
       <div class="metric-chip" id="metric-latency">p50 <strong>--</strong> · p95 <strong>--</strong></div>
       <div class="metric-chip" id="metric-cost">avg <strong>$0.0000</strong> / ticket</div>
       <select class="select-ctrl" id="retrieval-mode" title="Retrieval Mode (Ablation toggle)">
@@ -664,6 +665,7 @@ All policy claims cite exact documents and sections, refund math runs determinis
       const injPill = data.injection_detected ? `<span class="pill pill-bad">INJECTION REFUSED</span>` : "";
       html += `<div class="msg-meta">
         ${gPill}${absPill}${injPill}
+        <span class="pill">${esc(data.llm_provider === "openrouter" ? "OpenRouter: " + data.llm_model : "deterministic")}</span>
         <span class="pill">${data.latency_ms ?? 0}ms</span>
         <span class="pill">loops ${data.loop_count ?? 0}/${data.max_loops ?? 6}</span>
         <span class="pill">$${(data.estimated_cost_usd ?? 0).toFixed(6)}</span>
@@ -776,13 +778,18 @@ All policy claims cite exact documents and sections, refund math runs determinis
     }
 
     async function refreshData() {
-      const [orders, refunds, escs, audits, metrics] = await Promise.all([
+      const [health, orders, refunds, escs, audits, metrics] = await Promise.all([
+        fetch("/api/health").then(r => r.json()),
         fetch("/api/orders").then(r => r.json()),
         fetch("/api/refunds").then(r => r.json()),
         fetch("/api/escalations").then(r => r.json()),
         fetch("/api/audit").then(r => r.json()),
         fetch("/api/metrics").then(r => r.json()),
       ]);
+
+      document.getElementById("metric-llm").innerHTML = health.llm_provider === "openrouter"
+        ? `OpenRouter: <strong>${esc(health.llm_model)}</strong>`
+        : `Mode: <strong>Deterministic (no key)</strong>`;
 
       document.getElementById("metric-latency").innerHTML =
         `p50 <strong>${metrics.p50_latency_ms}ms</strong> · p95 <strong>${metrics.p95_latency_ms}ms</strong>`;
